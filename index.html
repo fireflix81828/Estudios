@@ -1,0 +1,109 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mi Tutor 2027</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#12343b"><link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#eef3f2;--c:#fff;--t:#12262b;--m:#587075;--a:#12343b;--h:#f4e04d;--l:#d3dfdd}
+.d{--bg:#0d1b1f;--c:#152a30;--t:#e8f0ef;--m:#9ab2b5;--a:#2b6470;--l:#29444b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.5 system-ui,sans-serif;padding:14px 14px 90px;max-width:700px;margin:auto}
+h1{font-size:1.4rem;margin:4px 0 12px}h2{font-size:1.1rem}
+.k{background:var(--c);border:1px solid var(--l);border-radius:14px;padding:12px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+button,.f{background:var(--a);color:#fff;border:0;border-radius:10px;padding:11px 14px;margin:4px 4px 4px 0;font:inherit;display:inline-block}
+input,select,textarea{width:100%;padding:10px;margin:4px 0;border:1px solid var(--l);border-radius:10px;background:var(--c);color:var(--t);font:inherit}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--c);border-top:1px solid var(--l)}
+nav button{flex:1;margin:0;background:none;color:var(--m);border-radius:0;padding:16px 0;font-size:.85rem}
+nav .on{color:var(--t);box-shadow:inset 0 4px var(--h)}
+#st{font-size:.85rem;color:var(--m)}img{max-width:100%;border-radius:10px}.u{margin-left:30px;border-color:var(--h)}
+.bar{height:10px;background:var(--h);border-radius:5px}
+</style>
+<div id="st">IA sin cargar (ve a Inicio)</div><main id="v"></main><nav id="n"></nav>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script type="module">
+let db,E,W,busy=false,D=[],tab='Inicio',quiz=null;
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const S=['Matemática','Lenguaje','Historia','Biología','Física','Química','Inglés','Otra'],DAY=864e5,GAP=[1,3,7,14,30];
+const opts=(a,s)=>a.map(x=>`<option ${x==s?'selected':''}>${x}</option>`).join('');
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=m=>db.transaction('i',m).objectStore('i');
+const of=t=>D.filter(x=>x.type==t).sort((a,b)=>a.at-b.at);
+async function save(o){o.id??=crypto.randomUUID();o.at??=Date.now();await req(store('readwrite').put(o));D=await req(store('readonly').getAll());return o}
+const status=s=>$('#st').textContent=s;
+const MODELS={'Qwen3.5-2B-q4f16_1-MLC':'Qwen 3.5 2B (equilibrado, ~1 GB)','gemma3-1b-it-q4f16_1-MLC':'Gemma 3 1B (liviano, ~0,6 GB)','Qwen3.5-0.8B-q4f16_1-MLC':'Qwen 3.5 0.8B (equipos modestos)','gemma-4-E2B-it-q4f16_1-MLC':'Gemma 4 E2B (mejor, ~3 GB, gama alta)'};
+async function load(id){
+ if(!navigator.gpu)return alert('Este navegador no tiene WebGPU. Actualiza Chrome. Cámara, biblioteca y notas funcionan igual.');
+ try{status('Preparando IA…');W??=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.88/+esm');
+  navigator.storage?.persist?.();await E?.unload();E=null;
+  E=await W.CreateMLCEngine(id,{initProgressCallback:p=>status(p.text)});localStorage.model=id;status('IA lista: '+MODELS[id])}
+ catch(e){E=null;status('No se pudo cargar: '+e.message+'. Prueba un modelo más liviano.')}}
+async function ai(msgs,onText,json){
+ if(!E)throw Error('Primero carga la IA en Inicio.');
+ if(busy)throw Error('La IA todavía está respondiendo.');
+ busy=true;status('Pensando…');let out='';
+ try{const r=await E.chat.completions.create({messages:[{role:'system',content:'Eres un profesor chileno paciente. Responde en español sencillo, con ejemplos prácticos. Si no estás seguro, dilo. No inventes datos.'},...msgs],stream:true,temperature:.4,max_tokens:900,extra_body:{enable_thinking:false},...(json?{response_format:{type:'json_object'}}:{})});
+  for await(const c of r){out+=c.choices[0]?.delta?.content||'';onText?.(out.replace(/<think>[\s\S]*?(<\/think>|$)/,''))}}
+ finally{busy=false;status('IA lista')}
+ return out.replace(/<think>[\s\S]*?<\/think>/,'').trim()}
+const json=async p=>{const t=await ai([{role:'user',content:p}],null,true);return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))};
+const topics=()=>of('topic').sort((a,b)=>a.due-b.due||a.box-b.box);
+const key=(s,t)=>'t|'+s+'|'+t.toLowerCase().trim();
+async function topic(s,t){return D.find(x=>x.id==key(s,t))||save({id:key(s,t),type:'topic',s,t,box:0,due:Date.now(),ok:0,n:0})}
+async function grade(q,score){const t=await topic(q.s,q.t),good=score>=.7;
+ t.n++;t.ok+=score;t.box=good?Math.min(t.box+1,4):0;t.due=Date.now()+(good?GAP[t.box]*DAY:0);await save(t);
+ await save({type:'result',s:q.s,t:q.t,score});if(!good)await save({type:'error',s:q.s,t:q.t,q:q.p})}
+
+const V={
+Inicio(){const due=topics().filter(x=>x.due<=Date.now());return `<h1>Mi Tutor 2027</h1>
+<select id="m">${Object.entries(MODELS).map(([k,n])=>`<option value="${k}" ${k==localStorage.model?'selected':''}>${n}</option>`).join('')}</select>
+<button data-a="load">Cargar IA</button> <button data-a="dark">Modo oscuro</button>
+<h2>Repaso de hoy</h2>${due.slice(0,5).map(x=>`<div class="k">${esc(x.s)}: ${esc(x.t)}<br><button data-a="rev" data-i="${esc(x.id)}">Repasar</button></div>`).join('')||'<div class="k">Nada pendiente. Fotografía un apunte o haz una evaluación.</div>'}
+<h2>Progreso</h2>${S.map(s=>{const r=of('result').filter(x=>x.s==s);if(!r.length)return'';const p=Math.round(r.reduce((a,x)=>a+x.score,0)/r.length*100);return `<div class="k">${s}: ${p}% (${r.length} preguntas)<div class="bar" style="width:${p}%"></div></div>`}).join('')}
+<div class="k">Temas más débiles:\n${of('topic').filter(x=>x.n).sort((a,b)=>a.ok/a.n-b.ok/b.n).slice(0,3).map(x=>esc(x.t)+' ('+Math.round(x.ok/x.n*100)+'%)').join('\n')||'Aún sin datos'}</div>
+<h2>Calificaciones</h2><select id="gs">${opts(S)}</select><input id="gv" type="number" step="0.1" min="1" max="7" placeholder="Nota (1,0 a 7,0)"><button data-a="nota">Guardar nota</button>
+<div class="k">${of('grade').map(g=>new Date(g.at).toLocaleDateString('es-CL')+' '+g.s+': '+g.v.toFixed(1)).join('\n')}\nPromedio simple: ${of('grade').length?(of('grade').reduce((a,g)=>a+g.v,0)/of('grade').length).toFixed(2):'sin notas'}</div>
+<h2>Respaldo</h2><button data-a="exp">Exportar datos</button><label class="f">Importar<input id="imp" type="file" accept=".json" hidden></label>`},
+Cámara:()=>`<h1>Nuevo apunte</h1><label class="f">Tomar foto<input class="ph" type="file" accept="image/*" capture="environment" hidden></label> <label class="f">Subir imagen<input class="ph" type="file" accept="image/*" hidden></label>
+<div id="pv"></div><textarea id="tx" rows="10" placeholder="Aquí aparece el texto reconocido. Revísalo y corrige las fórmulas (ej: x^2, raiz(9))."></textarea>
+<select id="s">${opts(S)}</select><input id="t" placeholder="Tema"><button data-a="clas">Clasificar con IA</button><button data-a="note">Guardar</button>`,
+Biblioteca:()=>'<h1>Biblioteca</h1>'+(S.map(s=>{const n=of('note').filter(x=>x.s==s);return n.length?`<h2>${s}</h2>`+n.map(x=>`<details class="k"><summary>${esc(x.t)}</summary>${x.img?`<img src="${esc(x.img)}">`:''}<div>${esc(x.text)}</div>${[['sum','Resumen'],['card','Fichas'],['exp','Explicar']].map(([k,l])=>`<button data-a="gen" data-k="${k}" data-i="${esc(x.id)}">${l}</button>`).join('')}<button data-a="del" data-i="${esc(x.id)}">Borrar</button>${of('gen').filter(g=>g.note==x.id).map(g=>`<div class="k">${esc(g.text)}</div>`).join('')}</details>`).join(''):''}).join('')||'<div class="k">Guarda tu primer apunte desde Cámara.</div>'),
+Chat:()=>`<h1>Chat con tu profesor</h1><div id="log">${of('msg').map(m=>`<div class="k ${m.role=='user'?'u':''}">${esc(m.content)}</div>`).join('')}</div><textarea id="q" placeholder="Ej: explícame las fracciones desde cero"></textarea><button data-a="send">Enviar</button>`,
+Evaluar:()=>quiz?showQ():`<h1>Evaluar</h1><select id="es">${opts(S)}</select><input id="et" placeholder="Tema (vacío = tus temas más débiles)"><button data-a="q5">Práctica (4)</button><button data-a="q8">Prueba completa (8)</button>`};
+function showQ(){const q=quiz.q;if(!q)return `<h1>Evaluar</h1><div class="k">Creando pregunta ${quiz.i+1} de ${quiz.n}…</div><button data-a="quit">Salir</button>`;
+ return `<h1>Pregunta ${quiz.i+1} de ${quiz.n}</h1><div class="k">${esc(q.p)}</div>${q.fb?`<div class="k">${esc(q.fb)}</div><button data-a="next">Continuar</button>`:q.op?q.op.map((o,i)=>`<button style="display:block;width:100%" data-a="ans" data-i="${i}">${esc(o)}</button>`).join(''):'<textarea id="r" rows="6"></textarea><button data-a="dev">Corregir</button>'}<button data-a="quit">Salir</button>`}
+function draw(){$('#v').innerHTML=V[tab]();$('#n').innerHTML=Object.keys(V).map(k=>`<button class="${k==tab?'on':''}" data-a="tab" data-i="${k}">${k}</button>`).join('')}
+async function ask(){const me=quiz,i=me.i,dev=i%4==3;me.q=null;draw();
+ const list=topics().filter(x=>x.s==me.s),tp=me.t||list[i%(list.length||1)]?.t||'contenidos básicos';
+ const t=await topic(me.s,tp),note=of('note').filter(x=>x.s==me.s&&x.t.toLowerCase()==tp.toLowerCase()).pop(),errs=of('error').filter(x=>x.s==me.s&&x.t==t.t).slice(-3).map(x=>x.q);
+ const base=`Crea 1 pregunta de ${me.s}, tema "${t.t}", dificultad ${t.box+1} de 5. ${note?'Usa este apunte: '+note.text.slice(0,2500):''} ${errs.length?'El alumno falló antes en: '+errs.join(' | '):''} Responde solo JSON: `;
+ const q=await json(base+(dev?'{"p":"pregunta de desarrollo","pauta":"respuesta esperada"}':'{"p":"pregunta","op":["4 alternativas"],"c":índice correcto de 0 a 3,"e":"explicación"}'));
+ if(!q.p||(!dev&&!(q.op?.length==4&&[0,1,2,3].includes(q.c))))throw Error('La IA generó una pregunta inválida. Inténtalo otra vez.');
+ if(dev)delete q.op;if(quiz==me){me.q={...q,s:me.s,t:t.t};draw()}}
+async function start(n){quiz={n,i:0,pts:0,s:$('#es').value,t:$('#et').value.trim()};try{await ask()}catch(e){quiz=null;draw();throw e}}
+const A={
+tab:b=>{tab=b.dataset.i;draw()},load:()=>load($('#m').value),
+dark:()=>{localStorage.dark=document.documentElement.classList.toggle('d')?1:''},
+nota:async()=>{const v=+$('#gv').value;if(v<1||v>7)return alert('La nota va de 1,0 a 7,0');await save({type:'grade',s:$('#gs').value,v});draw()},
+rev:b=>{const x=D.find(y=>y.id==b.dataset.i);tab='Evaluar';quiz=null;draw();$('#es').value=x.s;$('#et').value=x.t;return start(4)},
+clas:async()=>{const r=await json(`Clasifica este apunte. Asignaturas: ${S}. Responde solo JSON {"s":"asignatura","t":"tema breve"}. Apunte: ${$('#tx').value.slice(0,2000)}`);if(S.includes(r.s))$('#s').value=r.s;$('#t').value=r.t||''},
+note:async()=>{const text=$('#tx').value.trim(),t=$('#t').value.trim(),s=$('#s').value;if(!text||!t)return alert('Falta el texto o el tema');await save({type:'note',s,t,text,img:$('#pv img')?.src});await topic(s,t);tab='Biblioteca';draw()},
+del:async b=>{if(!confirm('¿Borrar este apunte?'))return;await req(store('readwrite').delete(b.dataset.i));D=D.filter(x=>x.id!=b.dataset.i);draw()},
+gen:async b=>{const n=D.find(x=>x.id==b.dataset.i),p={sum:'Haz un resumen fácil y lista los conceptos importantes',card:'Crea 6 fichas de estudio con formato P: y R:',exp:'Explica desde cero los conceptos difíciles'}[b.dataset.k];
+ const o=document.createElement('div');o.className='k';b.parentNode.append(o);const text=await ai([{role:'user',content:p+':\n'+n.text.slice(0,5000)}],x=>o.textContent=x);await save({type:'gen',note:n.id,text})},
+send:async()=>{const c=$('#q').value.trim();if(!c)return;if(!E||busy)return alert(E?'Espera la respuesta anterior':'Primero carga la IA en Inicio');
+ await save({type:'msg',role:'user',content:c});draw();const o=document.createElement('div');o.className='k';$('#log').append(o);
+ const h=of('msg').slice(-6).map(m=>({role:m.role,content:m.content.slice(0,1200)}));while(h[0].role!='user')h.shift();
+ const a=await ai(h,x=>o.textContent=x);await save({type:'msg',role:'assistant',content:a});if(tab=='Chat')draw()},
+q5:()=>start(4),q8:()=>start(8),quit:()=>{quiz=null;draw()},
+ans:async b=>{const q=quiz.q;if(q.fb)return;const ok=+b.dataset.i==q.c;q.fb=(ok?'Correcto. ':'Incorrecto. La respuesta era: '+q.op[q.c]+'. Marcaste: '+q.op[b.dataset.i]+'. ')+q.e;quiz.pts+=+ok;draw();await grade(q,+ok)},
+dev:async()=>{const q=quiz.q,me=quiz,r=$('#r').value;const x=await json(`Pregunta: ${q.p}\nPauta: ${q.pauta}\nRespuesta del alumno: ${r}\nCorrige y explica los errores. Responde solo JSON {"puntaje":0 a 10,"explicacion":"..."}`);
+ const sc=Math.max(0,Math.min(10,+x.puntaje||0))/10;q.fb=`${sc*10}/10. ${x.explicacion}`;me.pts+=sc;if(quiz==me)draw();await grade(q,sc)},
+next:async()=>{if(++quiz.i>=quiz.n){alert(`Resultado: ${quiz.pts.toFixed(1)} de ${quiz.n}`);quiz=null;return draw()}await ask()},
+exp:()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(D)],{type:'application/json'}));a.download='tutor-respaldo-'+new Date().toISOString().slice(0,10)+'.json';a.click()}};
+document.onclick=async e=>{const b=e.target.closest('[data-a]');if(!b)return;try{await A[b.dataset.a](b)}catch(err){alert(err.message)}};
+document.onchange=async e=>{const f=e.target.files?.[0];if(!f)return;
+ try{if(e.target.id=='imp'){const a=JSON.parse(await f.text());if(!Array.isArray(a)||!a.every(x=>x.id&&x.type))throw Error('No es un respaldo válido');for(const x of a)await save(x);alert('Respaldo importado');return draw()}
+  const bm=await createImageBitmap(f),k=Math.min(1,1600/Math.max(bm.width,bm.height)),c=document.createElement('canvas');c.width=bm.width*k;c.height=bm.height*k;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+  $('#pv').innerHTML=`<img src="${c.toDataURL('image/jpeg',.75)}">`;status('Leyendo texto…');
+  const r=await Tesseract.recognize(c,'spa',{logger:m=>status('Lectura: '+Math.round(m.progress*100)+'%')});$('#tx').value=r.data.text;status('Texto listo: revísalo')}
+ catch(err){status('Error: '+err.message)}};
+const o=indexedDB.open('tutor',1);o.onupgradeneeded=()=>o.result.createObjectStore('i',{keyPath:'id'});db=await req(o);D=await req(store('readonly').getAll());
+if(localStorage.dark??matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.classList.add('d');
+draw();navigator.serviceWorker?.register('sw.js');
+</script></html>
